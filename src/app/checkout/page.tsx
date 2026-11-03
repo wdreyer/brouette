@@ -272,9 +272,10 @@ export default function CheckoutPage() {
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 py-12">
       <section className="flex flex-col gap-3">
         <p className="text-[11px] font-semibold uppercase tracking-[0.32em] text-ink/60">Panier</p>
-        <h1 className="font-serif text-4xl">Relecture de la commande</h1>
+        <h1 className="font-serif text-4xl">Récapitulatif de votre commande ✅</h1>
         <p className="text-sm text-ink/70">
-          Vérifie les dates, les producteurs et les quantités avant de valider.
+          Tout est prêt ! Merci de vérifier les dates de retrait, les quantités et les producteurs avant
+          validation.
         </p>
       </section>
 
@@ -392,25 +393,34 @@ export default function CheckoutPage() {
           </div>
 
           <aside className="h-fit rounded-xl border border-clay/70 bg-white/95 p-5 shadow-card">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-ink/60">Total</p>
-            <div className="mt-2 flex items-center justify-between text-lg font-semibold text-ink">
-              <span>Commande</span>
-              <span>{formatMoney(total)} EUR</span>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-ink/60">Votre commande</p>
+            <div className="mt-2 flex items-center justify-between gap-3 text-sm text-ink/75">
+              <span>Produits au tarif fixe</span>
+              <span className="font-semibold text-ink">{formatMoney(total)} €</span>
             </div>
             {hasWeightEstimate ? (
-              <div className="mt-2 rounded-lg border border-forest/25 bg-forest/5 px-3 py-2 text-sm text-ink/75">
-                <div className="flex items-center justify-between gap-3">
-                  <span>Produits au poids</span>
-                  <span className="font-semibold">~{formatMoney(weightedEstimateTotal)} EUR</span>
+              <>
+                <div className="mt-1 flex items-center justify-between gap-3 text-sm text-ink/75">
+                  <span>Estimation produits au poids</span>
+                  <span className="font-semibold text-ink">~{formatMoney(weightedEstimateTotal)} €</span>
                 </div>
-                <div className="mt-1 flex items-center justify-between gap-3 font-semibold text-ink">
-                  <span>Total estime</span>
-                  <span>~{formatMoney(total + weightedEstimateTotal)} EUR</span>
+                <div className="mt-3 flex items-center justify-between gap-3 border-t border-clay/70 pt-3 text-lg font-semibold text-ink">
+                  <span>Montant estimé à régler</span>
+                  <span>~{formatMoney(total + weightedEstimateTotal)} €</span>
                 </div>
+                <p className="mt-2 text-xs text-ink/60">
+                  Le montant définitif sera calculé lors du retrait pour les produits vendus au poids 🍎🥕🌾
+                </p>
+              </>
+            ) : (
+              <div className="mt-3 flex items-center justify-between gap-3 border-t border-clay/70 pt-3 text-lg font-semibold text-ink">
+                <span>Montant à régler</span>
+                <span>{formatMoney(total)} €</span>
               </div>
-            ) : null}
+            )}
             <p className="mt-2 text-xs text-ink/60">
-              Paiement sur place lors du retrait.
+              Pour le règlement, merci de vous référer aux indications en bas de votre email de confirmation de
+              commande.
             </p>
             {message ? <p className="mt-2 text-xs text-ember">{message}</p> : null}
             <button
