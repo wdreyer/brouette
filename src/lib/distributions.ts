@@ -95,5 +95,5 @@ export function distributionLabel(item?: DistributionLike | null) {
   const firstDate = item?.dates?.[0]?.toDate?.();
   if (!firstDate) return "Distribution";
   const month = firstDate.toLocaleDateString("fr-FR", { month: "long" });
-  return `Distribution ${month}`;
+  return `Distribution ${month} ${firstDate.getFullYear()}`;
 }

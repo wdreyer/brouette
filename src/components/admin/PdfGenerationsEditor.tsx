@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { useEffect, useMemo, useState } from "react";
+import type { CellInput, RowInput } from "jspdf-autotable";
 import { Timestamp, collection, doc, getDocs, orderBy, query, setDoc } from "firebase/firestore";
 import { firebaseDb } from "@/lib/firebase/client";
 import { distributionLabel, resolveDistributionStatus } from "@/lib/distributions";
@@ -36,6 +37,7 @@ type OrderItem = {
   lineTotal?: number;
   label?: string;
   variantLabel?: string;
+  isSoldByWeight?: boolean;
 };
 
 type Producer = {
@@ -107,6 +109,7 @@ type ProducerMatrixColumn = {
   variantLabel: string;
   title: string;
   unitPrice: number;
+  isSoldByWeight: boolean;
 };
 
 type ProducerMatrixRow = {
@@ -268,7 +271,7 @@ export default function PdfGenerationsEditor() {
         .sort((a, b) => {
           const left = a.dates?.[0]?.toDate?.() ?? new Date(0);
           const right = b.dates?.[0]?.toDate?.() ?? new Date(0);
-          return left.getTime() - right.getTime();
+          return right.getTime() - left.getTime();
         });
       setDistributions(nextDistributions);
 
@@ -584,6 +587,7 @@ export default function PdfGenerationsEditor() {
             variantLabel,
             title,
             unitPrice,
+            isSoldByWeight: Boolean(item.isSoldByWeight),
           });
         }
 
@@ -1023,38 +1027,61 @@ export default function PdfGenerationsEditor() {
         const firstColWidth = 52;
         const totalColWidth = 16;
         const availableWidth = pageWidth - marginLeft - marginRight - firstColWidth - totalColWidth;
+        // Weight-sold products get an extra blank "Prix réel" column, filled by hand at pickup.
+        const hasWeightColumns = matrix.columns.some((column) => column.isSoldByWeight);
+        const physicalColumnCount = matrix.columns.reduce(
+          (count, column) => count + (column.isSoldByWeight ? 2 : 1),
+          0,
+        );
         const perProductColWidth = Math.max(
           10,
-          Math.min(26, Math.floor(availableWidth / Math.max(1, matrix.columns.length))),
+          Math.min(26, Math.floor(availableWidth / Math.max(1, physicalColumnCount))),
         );
+        const withPriceCell = (column: ProducerMatrixColumn, value: string) =>
+          column.isSoldByWeight ? [value, ""] : [value];
 
-        const headRow = [
-          "",
-          ...matrix.columns.map((column) => column.title),
-          "Total",
-        ];
-        const priceRow = [
+        const headRows: RowInput[] = hasWeightColumns
+          ? [
+              [
+                { content: "", rowSpan: 2 },
+                ...matrix.columns.map((column) => ({
+                  content: column.title,
+                  colSpan: column.isSoldByWeight ? 2 : 1,
+                  rowSpan: column.isSoldByWeight ? 1 : 2,
+                })),
+                { content: "Total", rowSpan: 2 },
+              ],
+              matrix.columns.flatMap((column) => (column.isSoldByWeight ? ["Qté", "Prix réel"] : [])),
+            ]
+          : [["", ...matrix.columns.map((column) => column.title), "Total"]];
+        const priceRow: CellInput[] = [
           "PRIX UNITAIRE",
-          ...matrix.columns.map((column) => `${formatMoney(column.unitPrice)} €`),
+          ...matrix.columns.flatMap((column): CellInput[] =>
+            column.isSoldByWeight
+              ? [{ content: "Au poids", colSpan: 2 }]
+              : [`${formatMoney(column.unitPrice)} €`],
+          ),
           "",
         ];
         const memberRows = matrix.rows.map((row) => [
           row.memberLabel,
-          ...matrix.columns.map((column) => {
+          ...matrix.columns.flatMap((column) => {
             const qty = Number(row.quantitiesByProduct[column.key] ?? 0);
-            return qty > 0 ? formatQuantity(qty) : "";
+            return withPriceCell(column, qty > 0 ? formatQuantity(qty) : "");
           }),
           formatQuantity(row.totalQuantity),
         ]);
         const totalRow = [
           "Total général",
-          ...matrix.columns.map((column) => formatQuantity(Number(matrix.totalsByProduct[column.key] ?? 0))),
+          ...matrix.columns.flatMap((column) =>
+            withPriceCell(column, formatQuantity(Number(matrix.totalsByProduct[column.key] ?? 0))),
+          ),
           formatQuantity(matrix.grandTotal),
         ];
 
         autoTable(pdf, {
           startY: 36,
-          head: [headRow],
+          head: headRows,
           body: [priceRow, ...memberRows, totalRow],
           theme: "grid",
           styles: {
@@ -1072,6 +1099,7 @@ export default function PdfGenerationsEditor() {
             textColor: [35, 32, 28],
             lineColor: [40, 40, 40],
             lineWidth: 0.2,
+            halign: "center",
           },
           bodyStyles: {
             lineColor: [40, 40, 40],
@@ -1079,11 +1107,11 @@ export default function PdfGenerationsEditor() {
           },
           columnStyles: Object.fromEntries([
             [0, { cellWidth: firstColWidth, halign: "left", fontStyle: "bold" }],
-            ...matrix.columns.map((_, index) => [
+            ...Array.from({ length: physicalColumnCount }, (_, index) => [
               index + 1,
               { cellWidth: perProductColWidth, halign: "center" },
             ]),
-            [matrix.columns.length + 1, { cellWidth: totalColWidth, halign: "center", fontStyle: "bold" }],
+            [physicalColumnCount + 1, { cellWidth: totalColWidth, halign: "center", fontStyle: "bold" }],
           ]),
           margin: { left: marginLeft, right: marginRight },
           didDrawCell: (hook) => {
@@ -1517,7 +1545,7 @@ export default function PdfGenerationsEditor() {
                             <td className="px-2 py-1.5">PRIX UNITAIRE</td>
                             {matrix.columns.map((column) => (
                               <td key={`price-${matrix.producerId}-${column.key}`} className="px-2 py-1.5 text-center">
-                                {formatMoney(column.unitPrice)} €
+                                {column.isSoldByWeight ? "Au poids" : `${formatMoney(column.unitPrice)} €`}
                               </td>
                             ))}
                             <td className="px-2 py-1.5 text-center">-</td>

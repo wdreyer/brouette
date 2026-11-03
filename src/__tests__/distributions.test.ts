@@ -178,10 +178,10 @@ describe("distributionLabel", () => {
     expect(distributionLabel({ id: "d1" })).toBe("Distribution");
   });
 
-  it("inclut le mois de la première date", () => {
+  it("inclut le mois et l'année de la première date", () => {
     const date = new Date("2025-03-15");
     const label = distributionLabel({ id: "d1", dates: [{ toDate: () => date }] });
-    expect(label.toLowerCase()).toContain("mars");
+    expect(label).toBe("Distribution mars 2025");
   });
 });
 
