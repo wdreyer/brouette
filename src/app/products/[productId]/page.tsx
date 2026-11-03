@@ -15,6 +15,8 @@ import {
 } from "@/lib/offerVisibility";
 import { addToCart } from "@/lib/cart";
 import { estimatedUnitPrice } from "@/lib/orderEstimates";
+import { compareProductOrder } from "@/lib/productOrder";
+import { fetchRemainingStock, stockHint, stockKey } from "@/lib/stock";
 
 type Product = {
   id: string;
@@ -28,6 +30,7 @@ type Product = {
   estimatedPriceMax?: number | null;
   tags?: string[];
   categoryId?: string;
+  sortOrder?: number | null;
 };
 
 type Variant = {
@@ -69,6 +72,8 @@ type OfferItem = {
 type VariantOfferInfo = {
   offerItemId?: string;
   maxQuantity: number | null;
+  /** Shared stock left for this product and date, when the product has a stock limit. */
+  remaining: number | null;
 };
 
 function dateKey(date: Date) {
@@ -126,7 +131,7 @@ function sortProducts(
     const bProducer = producerMap[b.producerId]?.name ?? "";
     if (aProducer !== bProducer) return aProducer.localeCompare(bProducer, "fr");
 
-    return a.name.localeCompare(b.name, "fr");
+    return compareProductOrder(a, b);
   });
   return copy;
 }
@@ -258,6 +263,7 @@ export default function ProductPage() {
               [saleKey]: {
                 offerItemId: offer.id,
                 maxQuantity: normalizeMaxQuantity(Number(offer.limitTotal ?? 0)),
+                remaining: null,
               },
             };
           }
@@ -274,6 +280,20 @@ export default function ProductPage() {
       Object.keys(variantDates).forEach((key) => {
         variantDates[key] = [...variantDates[key]].sort();
       });
+      const hasStockLimit = Object.values(variantOffers).some((byDate) =>
+        Object.values(byDate).some((info) => info.maxQuantity !== null),
+      );
+      if (openDist && hasStockLimit) {
+        const remainingByKey = await fetchRemainingStock(openDist.id);
+        Object.values(variantOffers).forEach((byDate) => {
+          Object.entries(byDate).forEach(([saleKey, info]) => {
+            const remaining = remainingByKey[stockKey(currentProduct.id, saleKey)];
+            if (info.maxQuantity === null || typeof remaining !== "number") return;
+            info.remaining = remaining;
+            info.maxQuantity = Math.min(info.maxQuantity, remaining);
+          });
+        });
+      }
       setVariantDateMap(variantDates);
       setVariantPriceMap(variantPrices);
       setVariantOfferMap(variantOffers);
@@ -692,6 +712,7 @@ export default function ProductPage() {
                     const qty = quantities[variant.id]?.[date.key] ?? 0;
                     const activeKeys = variantDateMap[variant.id] ?? [];
                     const maxQuantity = variantOfferMap[variant.id]?.[date.key]?.maxQuantity ?? null;
+                    const remaining = variantOfferMap[variant.id]?.[date.key]?.remaining ?? null;
                     if (!activeKeys.includes(date.key)) {
                       return (
                         <div key={date.key} className="flex items-center justify-center text-xs text-ink/50">
@@ -721,7 +742,13 @@ export default function ProductPage() {
                             +
                           </button>
                         </div>
-                        {maxQuantity !== null ? (
+                        {remaining !== null ? (
+                          <span
+                            className={`text-[10px] font-semibold ${remaining <= 10 ? "text-ember" : "text-ink/55"}`}
+                          >
+                            {stockHint(remaining)}
+                          </span>
+                        ) : maxQuantity !== null ? (
                           <span className="text-[10px] font-semibold text-ink/55">Max {maxQuantity}</span>
                         ) : null}
                       </div>

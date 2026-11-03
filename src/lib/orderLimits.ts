@@ -1,10 +1,10 @@
 import { collection, doc, getDoc, getDocs, query, where, type Firestore } from "firebase/firestore";
 import type { CartItem } from "@/lib/cart";
+import { isCancelledOrderStatus, stockKey, sumOrderedByKey, type StockOrderItem } from "@/lib/stock";
 
 export type LimitCheckResult = { ok: true } | { ok: false; message: string };
 
 type OfferItemData = { limitTotal?: number };
-type OrderItemData = { productId?: string; saleDateKey?: string; quantity?: number };
 
 /**
  * Revérifie, juste avant de valider une commande, que les quantités demandées
@@ -39,26 +39,23 @@ export async function checkCartAgainstLimits(
   const limitByKey = new Map<string, number>();
   const labelByKey = new Map<string, string>();
   limitedItems.forEach((item) => {
-    const key = `${item.productId}::${item.saleDateKey ?? ""}`;
+    const key = stockKey(item.productId, item.saleDateKey);
     requestedByKey.set(key, (requestedByKey.get(key) ?? 0) + item.quantity);
     limitByKey.set(key, limitByOfferId.get(item.offerItemId!)!);
     labelByKey.set(key, `${item.name}${item.saleDateLabel ? ` (${item.saleDateLabel})` : ""}`);
   });
 
   const ordersSnap = await getDocs(query(collection(db, "orders"), where("distributionId", "==", distributionId)));
-  const itemsSnaps = await Promise.all(
-    ordersSnap.docs.map((orderDoc) => getDocs(collection(db, "orders", orderDoc.id, "items"))),
+  const activeOrders = ordersSnap.docs.filter(
+    (orderDoc) => !isCancelledOrderStatus((orderDoc.data() as { status?: string }).status),
   );
-  const alreadyOrderedByKey = new Map<string, number>();
-  itemsSnaps.forEach((snap) => {
-    snap.docs.forEach((itemDoc) => {
-      const data = itemDoc.data() as OrderItemData;
-      if (!data.productId) return;
-      const key = `${data.productId}::${data.saleDateKey ?? ""}`;
-      if (!limitByKey.has(key)) return;
-      alreadyOrderedByKey.set(key, (alreadyOrderedByKey.get(key) ?? 0) + Number(data.quantity ?? 0));
-    });
-  });
+  const itemsSnaps = await Promise.all(
+    activeOrders.map((orderDoc) => getDocs(collection(db, "orders", orderDoc.id, "items"))),
+  );
+  const alreadyOrderedByKey = sumOrderedByKey(
+    itemsSnaps.flatMap((snap) => snap.docs.map((itemDoc) => itemDoc.data() as StockOrderItem)),
+    new Set(limitByKey.keys()),
+  );
 
   for (const [key, requested] of requestedByKey.entries()) {
     const limit = limitByKey.get(key) ?? 0;

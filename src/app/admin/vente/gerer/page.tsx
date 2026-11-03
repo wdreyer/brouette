@@ -14,6 +14,7 @@ import {
 } from "firebase/firestore";
 import { firebaseDb } from "@/lib/firebase/client";
 import { isDistributionOpenNow } from "@/lib/distributions";
+import { sortProductDocs } from "@/lib/productOrder";
 import { useAuth } from "@/components/auth/AuthProvider";
 
 type FireDate = { toDate?: () => Date };
@@ -308,7 +309,7 @@ export default function AdminSaleProducerManagerPage() {
       });
 
       const nextDrafts: ProductDraft[] = [];
-      for (const productDoc of productSnap.docs) {
+      for (const productDoc of sortProductDocs(productSnap.docs)) {
         const productData = productDoc.data() as {
           name?: string;
           description?: string;
@@ -368,6 +369,17 @@ export default function AdminSaleProducerManagerPage() {
   const updateDraftProduct = (index: number, patch: Partial<ProductDraft>) => {
     markProducerDirty(currentProducerId);
     setDraftProducts((prev) => prev.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+  };
+
+  const moveDraftProduct = (index: number, offset: -1 | 1) => {
+    const target = index + offset;
+    if (target < 0 || target >= draftProducts.length) return;
+    markProducerDirty(currentProducerId);
+    setDraftProducts((prev) => {
+      const next = [...prev];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
   };
 
   const updateDraftVariant = (productIndex: number, variantIndex: number, patch: Partial<VariantDraft>) => {
@@ -500,7 +512,7 @@ export default function AdminSaleProducerManagerPage() {
         new Set(producerEditableDateKeys.filter((key) => saleDateKeys.includes(key))),
       );
 
-      for (const product of producerDrafts) {
+      for (const [sortOrder, product] of producerDrafts.entries()) {
         const parsedLimit = Number(product.limitTotal || 0);
         const isSoldByWeight = Boolean(product.isSoldByWeight);
         const estimatedPrice = isSoldByWeight ? parseNullableNumber(product.estimatedPriceMin) : null;
@@ -517,6 +529,7 @@ export default function AdminSaleProducerManagerPage() {
           estimatedPriceMin: estimatedPrice,
           estimatedPriceMax: estimatedPrice,
           saleLimit: Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : null,
+          sortOrder,
           updatedAt: now,
         };
         const productRef = doc(firebaseDb, "products", productId);
@@ -633,13 +646,14 @@ export default function AdminSaleProducerManagerPage() {
       const productSnap = await getDocs(
         query(collection(firebaseDb, "products"), where("producerId", "==", producerId)),
       );
+      const productDocs = sortProductDocs(productSnap.docs);
       const variantSnaps = await Promise.all(
-        productSnap.docs.map((productDoc) =>
+        productDocs.map((productDoc) =>
           getDocs(collection(firebaseDb, "products", productDoc.id, "variants")),
         ),
       );
 
-      return productSnap.docs.map((productDoc, productIndex) => {
+      return productDocs.map((productDoc, productIndex) => {
         const productData = productDoc.data() as {
           name?: string;
           description?: string;
@@ -815,6 +829,26 @@ export default function AdminSaleProducerManagerPage() {
                   <tr className="border-b border-ink/10 bg-ink/[0.02]">
                     <td className="px-2 py-2 align-top">
                       <div className="flex items-start gap-2">
+                        <div className="flex flex-col gap-0.5">
+                          <button
+                            className="rounded border border-ink/25 px-1.5 text-[11px] leading-4 disabled:opacity-30"
+                            onClick={() => moveDraftProduct(productIndex, -1)}
+                            disabled={saving || editingLocked || productIndex === 0}
+                            aria-label={`Monter ${product.name}`}
+                            title="Monter"
+                          >
+                            ↑
+                          </button>
+                          <button
+                            className="rounded border border-ink/25 px-1.5 text-[11px] leading-4 disabled:opacity-30"
+                            onClick={() => moveDraftProduct(productIndex, 1)}
+                            disabled={saving || editingLocked || productIndex === draftProducts.length - 1}
+                            aria-label={`Descendre ${product.name}`}
+                            title="Descendre"
+                          >
+                            ↓
+                          </button>
+                        </div>
                         <label className="flex-1 text-xs font-semibold uppercase tracking-[0.12em] text-ink/65">
                           <span className="sr-only">Nom produit</span>
                           <input
@@ -1070,7 +1104,7 @@ export default function AdminSaleProducerManagerPage() {
                   ) : null}
 
                   <label className="mt-3 flex flex-col gap-1 text-xs font-semibold uppercase tracking-[0.12em] text-ink/65">
-                    Stock limite (optionnel)
+                    Stock limite (optionnel, partagé par date de retrait)
                     <input
                       className="rounded-xl border border-ink/20 bg-white px-3 py-2 text-sm normal-case tracking-normal"
                       type="number"
@@ -1231,7 +1265,7 @@ export default function AdminSaleProducerManagerPage() {
                   <input className="mt-1 w-full border border-ink/25 px-3 py-2 text-sm disabled:bg-stone/60 disabled:text-ink/55" type="number" step="0.01" value={addDraft.isSoldByWeight ? "0" : addDraft.variantPrice} disabled={addDraft.isSoldByWeight} onChange={(e) => setAddDraft((prev) => ({ ...prev, variantPrice: e.target.value }))} />
                 </label>
                 <label className="text-xs font-semibold uppercase tracking-[0.12em] text-ink/65">
-                  Stock limite (optionnel)
+                  Stock limite (optionnel, partagé par date de retrait)
                   <input className="mt-1 w-full border border-ink/25 px-3 py-2 text-sm" type="number" min={0} value={addDraft.limitTotal} onChange={(e) => setAddDraft((prev) => ({ ...prev, limitTotal: e.target.value }))} />
                 </label>
               </div>

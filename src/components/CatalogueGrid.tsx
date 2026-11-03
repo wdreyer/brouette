@@ -11,6 +11,8 @@ import {
   type ProducerLinkLike,
 } from "@/lib/offerVisibility";
 import { estimatedUnitPrice } from "@/lib/orderEstimates";
+import { compareProductOrder } from "@/lib/productOrder";
+import { fetchRemainingStock, stockHint, stockKey } from "@/lib/stock";
 
 type Product = {
   id: string;
@@ -25,6 +27,7 @@ type Product = {
   status?: string;
   tags?: string[];
   categoryId?: string;
+  sortOrder?: number | null;
 };
 
 type Producer = {
@@ -114,7 +117,7 @@ export default function CatalogueGrid({ hideWhenClosed = false }: { hideWhenClos
   const [dateFilter, setDateFilter] = useState<string[]>([]);
   const [priceMap, setPriceMap] = useState<Record<string, { min: number; max: number }>>({});
   const [availabilityMap, setAvailabilityMap] = useState<
-    Record<string, { dateKeys: string[]; hasLimit?: boolean; minLimit?: number }>
+    Record<string, { dateKeys: string[]; hasLimit?: boolean; minLimit?: number; remaining?: number }>
   >({});
   const [activeProducerIds, setActiveProducerIds] = useState<string[]>([]);
   const [hasProducerLinks, setHasProducerLinks] = useState(false);
@@ -178,7 +181,7 @@ export default function CatalogueGrid({ hideWhenClosed = false }: { hideWhenClos
         setActiveProducerIds(Array.from(validatedProducerDateMap.keys()));
 
         const prices: Record<string, { min: number; max: number }> = {};
-        const availability: Record<string, { dateKeys: string[]; hasLimit?: boolean; minLimit?: number }> = {};
+        const availability: Record<string, { dateKeys: string[]; hasLimit?: boolean; minLimit?: number; remaining?: number }> = {};
 
         const offers = offerSnap?.docs.map((docSnap) => docSnap.data() as OfferItem) ?? [];
         const visibleOffers = filterVisibleOffers(offers, producerLinks, openDateKeys);
@@ -212,6 +215,19 @@ export default function CatalogueGrid({ hideWhenClosed = false }: { hideWhenClos
           }
           availability[offer.productId] = { ...entry, dateKeys: entry.dateKeys.sort() };
         });
+
+        const limitedProductIds = Object.keys(availability).filter((id) => availability[id].hasLimit);
+        if (openDist && limitedProductIds.length) {
+          const remainingByKey = await fetchRemainingStock(openDist.id);
+          limitedProductIds.forEach((productId) => {
+            const entry = availability[productId];
+            const perDate = entry.dateKeys
+              .map((key) => remainingByKey[stockKey(productId, key)])
+              .filter((value): value is number => typeof value === "number");
+            // A product is only sold out once every pickup date is.
+            if (perDate.length) entry.remaining = Math.max(...perDate);
+          });
+        }
 
         setAvailabilityMap(availability);
         setPriceMap(prices);
@@ -336,7 +352,7 @@ export default function CatalogueGrid({ hideWhenClosed = false }: { hideWhenClos
       const bProducer = producerMap[b.producerId]?.name ?? "";
       if (aProducer !== bProducer) return aProducer.localeCompare(bProducer, "fr");
 
-      return a.name.localeCompare(b.name, "fr");
+      return compareProductOrder(a, b);
     });
     return filtered;
   }, [
@@ -634,8 +650,8 @@ export default function CatalogueGrid({ hideWhenClosed = false }: { hideWhenClos
                 ) : null}
                 {availabilityMap[product.id]?.hasLimit ? (
                   <span className="max-w-full break-all rounded-full bg-ember/10 px-2 py-0.5 text-[11px] font-semibold text-ember">
-                    {availabilityMap[product.id]?.minLimit
-                      ? `Limite ${availabilityMap[product.id]?.minLimit}`
+                    {typeof availabilityMap[product.id]?.remaining === "number"
+                      ? stockHint(availabilityMap[product.id]!.remaining!)
                       : "Quantités limitées"}
                   </span>
                 ) : null}
