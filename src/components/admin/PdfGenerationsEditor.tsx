@@ -1000,7 +1000,40 @@ export default function PdfGenerationsEditor() {
         },
       });
 
-      matrices.forEach((matrix) => {
+      const pageWidthLandscape = pdf.internal.pageSize.getWidth();
+      const matrixFirstColWidth = 52;
+      const matrixTotalColWidth = 16;
+      const matrixMinColWidth = 14;
+      const matrixAvailableWidth =
+        pageWidthLandscape - 10 - 10 - matrixFirstColWidth - matrixTotalColWidth;
+      const maxPhysicalColumnsPerPage = Math.max(2, Math.floor(matrixAvailableWidth / matrixMinColWidth));
+
+      // Producers with many products (e.g. Christmas poultry) don't fit on one page width:
+      // split their columns into several pages, keeping weight products' two columns together.
+      const pagedMatrices = matrices.flatMap((matrix) => {
+        const chunks: ProducerMatrixColumn[][] = [];
+        let current: ProducerMatrixColumn[] = [];
+        let currentWidth = 0;
+        matrix.columns.forEach((column) => {
+          const width = column.isSoldByWeight ? 2 : 1;
+          if (current.length > 0 && currentWidth + width > maxPhysicalColumnsPerPage) {
+            chunks.push(current);
+            current = [];
+            currentWidth = 0;
+          }
+          current.push(column);
+          currentWidth += width;
+        });
+        if (current.length > 0 || chunks.length === 0) chunks.push(current);
+        return chunks.map((columns, index) => ({
+          ...matrix,
+          columns,
+          partLabel: chunks.length > 1 ? `(partie ${index + 1}/${chunks.length})` : "",
+          isLastPart: index === chunks.length - 1,
+        }));
+      });
+
+      pagedMatrices.forEach((matrix) => {
         pdf.addPage("a4", "landscape");
         if (logoDataUrl) {
           const imageType = logoDataUrl.startsWith("data:image/png") ? "PNG" : "JPEG";
@@ -1009,7 +1042,7 @@ export default function PdfGenerationsEditor() {
 
         pdf.setFont("helvetica", "bold");
         pdf.setFontSize(14);
-        pdf.text(matrix.producerName, 40, 18);
+        pdf.text(matrix.partLabel ? `${matrix.producerName} ${matrix.partLabel}` : matrix.producerName, 40, 18);
         pdf.setFont("helvetica", "normal");
         pdf.setFontSize(10);
         pdf.text(`${date.distributionName ?? "Distribution"} - ${date.label}`, 40, 23);
@@ -1021,12 +1054,11 @@ export default function PdfGenerationsEditor() {
           32,
         );
 
-        const pageWidth = pdf.internal.pageSize.getWidth();
         const marginLeft = 10;
         const marginRight = 10;
-        const firstColWidth = 52;
-        const totalColWidth = 16;
-        const availableWidth = pageWidth - marginLeft - marginRight - firstColWidth - totalColWidth;
+        const firstColWidth = matrixFirstColWidth;
+        const totalColWidth = matrixTotalColWidth;
+        const availableWidth = matrixAvailableWidth;
         // Weight-sold products get an extra blank "Prix réel" column, filled by hand at pickup.
         const hasWeightColumns = matrix.columns.some((column) => column.isSoldByWeight);
         const physicalColumnCount = matrix.columns.reduce(
@@ -1034,7 +1066,7 @@ export default function PdfGenerationsEditor() {
           0,
         );
         const perProductColWidth = Math.max(
-          10,
+          matrixMinColWidth,
           Math.min(26, Math.floor(availableWidth / Math.max(1, physicalColumnCount))),
         );
         const withPriceCell = (column: ProducerMatrixColumn, value: string) =>
@@ -1131,7 +1163,8 @@ export default function PdfGenerationsEditor() {
       const fileName = `Bon de commande ${dateLabel}.pdf`;
       pdf.save(fileName);
       setMessage(`Bon de commande exporte: ${date.label}`);
-    } catch {
+    } catch (error) {
+      reportError("Erreur pendant l'export du bon de commande", error, { silent: true });
       setMessage("Erreur pendant l'export du bon de commande.");
     } finally {
       setExportingBdcDateKey(null);
