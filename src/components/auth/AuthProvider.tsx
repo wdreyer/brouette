@@ -4,8 +4,10 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import { firebaseAuth, firebaseDb } from "@/lib/firebase/client";
 import { setCartUser } from "@/lib/cart";
-import { doc, serverTimestamp, setDoc } from "firebase/firestore";
+import { doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { classifyMemberEmail, findMemberByUser } from "@/lib/members";
+
+const ACTIVITY_INTERVAL_MS = 5 * 60 * 1000;
 
 type AuthContextValue = {
   user: User | null;
@@ -93,7 +95,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               auth: {
                 uid: nextUser.uid,
                 role: member.role,
-                lastLoginAt: serverTimestamp(),
               },
               updatedAt: serverTimestamp(),
             },
@@ -118,6 +119,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (!user || !memberId) return;
+
+    const uid = user.uid;
+    const memberRef = doc(firebaseDb, "members", memberId);
+    let writing = false;
+
+    const recordActivity = async () => {
+      if (writing || document.visibilityState !== "visible" || firebaseAuth.currentUser?.uid !== uid) {
+        return;
+      }
+
+      writing = true;
+      try {
+        await updateDoc(memberRef, { lastActiveAt: serverTimestamp() });
+      } catch (error) {
+        console.warn("Could not record member activity", error);
+      } finally {
+        writing = false;
+      }
+    };
+
+    void recordActivity();
+    const interval = window.setInterval(recordActivity, ACTIVITY_INTERVAL_MS);
+    document.addEventListener("visibilitychange", recordActivity);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", recordActivity);
+    };
+  }, [user, memberId]);
 
   const effectiveRole = role;
   const effectiveMemberId = memberId;

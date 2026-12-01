@@ -41,27 +41,18 @@ export async function POST(request: Request) {
     }
 
     const now = FieldValue.serverTimestamp();
-    await Promise.all([
-      db.collection("members").doc(memberId).set(
-        {
-          auth: {
-            uid: decoded.uid,
-            mustChangePassword: false,
-            passwordUpdatedAt: now,
-          },
-          updatedAt: now,
-        },
-        { merge: true },
-      ),
-      db.collection("memberAccess").doc(decoded.uid).set(
-        {
-          uid: decoded.uid,
-          memberId,
-          updatedAt: now,
-        },
-        { merge: true },
-      ),
-    ]);
+    const batch = db.batch();
+    batch.update(db.collection("members").doc(memberId), {
+      "auth.mustChangePassword": false,
+      "auth.passwordUpdatedAt": now,
+      updatedAt: now,
+    });
+    batch.set(
+      db.collection("memberAccess").doc(decoded.uid),
+      { uid: decoded.uid, memberId, updatedAt: now },
+      { merge: true },
+    );
+    await batch.commit();
 
     return NextResponse.json({ ok: true, memberId });
   } catch (error) {

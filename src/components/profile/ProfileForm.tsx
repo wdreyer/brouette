@@ -66,6 +66,7 @@ function includesEmail(values: string[], email: string) {
 async function markPasswordUpdated(idToken: string) {
   const response = await fetch("/api/auth/password-updated", {
     method: "POST",
+    signal: AbortSignal.timeout(5000),
     headers: {
       Authorization: `Bearer ${idToken}`,
     },
@@ -316,7 +317,7 @@ export default function ProfileForm({
 
   const savePassword = async () => {
     setPasswordMessage("");
-    if (!isOwnProfile) return;
+    if (!isOwnProfile || passwordSaving) return;
     if (!passwordCurrent.trim()) {
       setPasswordMessage("Renseigne ton mot de passe actuel.");
       return;
@@ -332,7 +333,7 @@ export default function ProfileForm({
 
     const currentUser = firebaseAuth.currentUser;
     const currentEmail = String(currentUser?.email ?? "").trim();
-    if (!currentUser || !currentEmail) {
+    if (!currentUser || currentUser.uid !== user?.uid || !currentEmail) {
       setPasswordMessage("Session invalide. Reconnecte-toi.");
       return;
     }
@@ -342,12 +343,16 @@ export default function ProfileForm({
       const credential = EmailAuthProvider.credential(currentEmail, passwordCurrent);
       await reauthenticateWithCredential(currentUser, credential);
       await updatePassword(currentUser, passwordNext);
-      await markPasswordUpdated(await currentUser.getIdToken(true)).catch(() => undefined);
       setPasswordCurrent("");
       setPasswordNext("");
       setPasswordConfirm("");
       setPasswordOpen(false);
       setPasswordMessage("Mot de passe mis à jour.");
+      try {
+        await markPasswordUpdated(await currentUser.getIdToken());
+      } catch (error) {
+        reportError("Le suivi du changement de mot de passe n'a pas pu être mis à jour", error, { silent: true });
+      }
     } catch (error) {
       const code = (error as { code?: string } | undefined)?.code ?? "";
       if (code === "auth/wrong-password" || code === "auth/invalid-credential") {
@@ -356,6 +361,14 @@ export default function ProfileForm({
       }
       if (code === "auth/weak-password") {
         setPasswordMessage("Nouveau mot de passe trop faible.");
+        return;
+      }
+      if (code === "auth/too-many-requests") {
+        setPasswordMessage("Trop de tentatives. Réessaie plus tard.");
+        return;
+      }
+      if (code === "auth/user-token-expired" || code === "auth/requires-recent-login") {
+        setPasswordMessage("Session expirée. Reconnecte-toi avant de changer ton mot de passe.");
         return;
       }
       setPasswordMessage("Impossible de modifier le mot de passe. Réessaie.");
@@ -598,6 +611,7 @@ export default function ProfileForm({
                   <input
                     className="rounded-xl border border-ink/20 bg-white px-3 py-2 text-sm"
                     type="password"
+                    autoComplete="current-password"
                     value={passwordCurrent}
                     onChange={(event) => setPasswordCurrent(event.target.value)}
                   />
@@ -607,6 +621,7 @@ export default function ProfileForm({
                   <input
                     className="rounded-xl border border-ink/20 bg-white px-3 py-2 text-sm"
                     type="password"
+                    autoComplete="new-password"
                     value={passwordNext}
                     onChange={(event) => setPasswordNext(event.target.value)}
                   />
@@ -616,6 +631,7 @@ export default function ProfileForm({
                   <input
                     className="rounded-xl border border-ink/20 bg-white px-3 py-2 text-sm"
                     type="password"
+                    autoComplete="new-password"
                     value={passwordConfirm}
                     onChange={(event) => setPasswordConfirm(event.target.value)}
                   />

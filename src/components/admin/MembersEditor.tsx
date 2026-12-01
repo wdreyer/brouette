@@ -17,6 +17,7 @@ import {
 } from "firebase/firestore";
 import { firebaseDb } from "@/lib/firebase/client";
 import { useAuth } from "@/components/auth/AuthProvider";
+import PasswordResetPanel from "@/components/admin/PasswordResetPanel";
 import { readBalanceTrackingEnabled } from "@/lib/balanceTracking";
 import { DEFAULT_MEMBER_PASSWORD } from "@/lib/memberAuthSync";
 import { formatDateForInput, formatDateTimeForInput, timestampFromDateInput } from "@/lib/dateInput";
@@ -173,6 +174,10 @@ function toDateValue(value: unknown) {
   return null;
 }
 
+function getLastActiveAt(data: Record<string, unknown>) {
+  return toDateValue(data.lastActiveAt) ?? toDateValue(getByPath(data, "auth.lastLoginAt"));
+}
+
 function formatDateTimeValue(value: unknown) {
   const date = toDateValue(value);
   if (!date) return "-";
@@ -249,7 +254,7 @@ export default function MembersEditor({
   const formFields = useMemo(
     () =>
       fields.filter(
-        (field) => !["email", "phone", "accountLabel", "sharedAccountEnabled", "secondaryEmail", "secondaryPhone"].includes(field.path),
+        (field) => !["email", "phone", "accountLabel", "sharedAccountEnabled", "secondaryEmail", "secondaryPhone", "lastActiveAt"].includes(field.path),
       ),
     [fields],
   );
@@ -320,41 +325,10 @@ export default function MembersEditor({
       getDocs(collection(firebaseDb, "producers")),
       readBalanceTrackingEnabled(firebaseDb),
     ]);
-    let items = membersSnap.docs.map((docSnap) => ({
+    const items = membersSnap.docs.map((docSnap) => ({
       id: docSnap.id,
       data: docSnap.data() as Record<string, unknown>,
     }));
-    try {
-      const response = await fetch("/api/members/last-login", {
-        headers: await authHeaders(),
-      });
-      const result = (await response.json().catch(() => ({}))) as {
-        ok?: boolean;
-        lastLoginByMemberId?: Record<string, { lastLoginAt?: string | null }>;
-      };
-      if (response.ok && result.ok && result.lastLoginByMemberId) {
-        items = items.map((entry) => {
-          const lastLoginAt = result.lastLoginByMemberId?.[entry.id]?.lastLoginAt;
-          if (!lastLoginAt) return entry;
-          const authData =
-            entry.data.auth && typeof entry.data.auth === "object"
-              ? (entry.data.auth as Record<string, unknown>)
-              : {};
-          return {
-            ...entry,
-            data: {
-              ...entry.data,
-              auth: {
-                ...authData,
-                lastLoginAt,
-              },
-            },
-          };
-        });
-      }
-    } catch {
-      // La colonne gardera la valeur Firestore si la lecture Auth n'est pas disponible.
-    }
     const producerItems = producersSnap.docs.map((docSnap) => ({
       id: docSnap.id,
       ...(docSnap.data() as Omit<Producer, "id">),
@@ -480,6 +454,7 @@ export default function MembersEditor({
   const openEdit = (entry: DocEntry) => {
     setEditingId(entry.id);
     const normalizedDraft = { ...entry.data };
+    delete normalizedDraft.lastActiveAt;
     if (!getByPath(normalizedDraft, "membershipJoinedAt") && getByPath(normalizedDraft, "membershipPaymentDate")) {
       setByPath(normalizedDraft, "membershipJoinedAt", getByPath(normalizedDraft, "membershipPaymentDate"));
     }
@@ -810,8 +785,8 @@ export default function MembersEditor({
   const sortedDocs = useMemo(() => {
     const items = [...filteredDocs];
     items.sort((a, b) => {
-      const aValue = getByPath(a.data, sortKey);
-      const bValue = getByPath(b.data, sortKey);
+      const aValue = sortKey === "lastActiveAt" ? getLastActiveAt(a.data) : getByPath(a.data, sortKey);
+      const bValue = sortKey === "lastActiveAt" ? getLastActiveAt(b.data) : getByPath(b.data, sortKey);
       const aDate = toDateValue(aValue);
       const bDate = toDateValue(bValue);
       const aText = aDate ? aDate.getTime() : String(aValue ?? "");
@@ -982,8 +957,8 @@ export default function MembersEditor({
                                 )
                             : field.path === "auth.role"
                               ? formatRole(getByPath(entry.data, field.path))
-                              : field.path === "auth.lastLoginAt"
-                                ? formatDateTimeValue(getByPath(entry.data, field.path))
+                              : field.type === "datetime"
+                                ? formatDateTimeValue(getLastActiveAt(entry.data))
                               : displayValue(getByPath(entry.data, field.path))}
                       </td>
                     ))}
@@ -1095,12 +1070,13 @@ export default function MembersEditor({
                 </p>
               </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-ink/60">Dernière connexion</p>
+                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-ink/60">Dernière activité</p>
                 <p className="text-sm text-ink">
-                  {formatDateTimeValue(getByPath(viewingEntry.data, "auth.lastLoginAt"))}
+                  {formatDateTimeValue(getLastActiveAt(viewingEntry.data))}
                 </p>
               </div>
             </div>
+            {isAdmin ? <PasswordResetPanel memberId={viewingEntry.id} /> : null}
             {balanceTrackingEnabled ? (
               <div className="mt-6 rounded-2xl border border-clay/70 bg-stone/50 p-4">
                 <div className="flex flex-wrap items-end justify-between gap-3">

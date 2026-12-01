@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { sendPasswordResetEmail, signInWithEmailAndPassword } from "firebase/auth";
+import { signInWithEmailAndPassword } from "firebase/auth";
 import { addDoc, collection, serverTimestamp } from "firebase/firestore";
 import { firebaseAuth, firebaseDb } from "@/lib/firebase/client";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -21,6 +21,7 @@ async function lookupSecondaryEmail(email: string) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email }),
+    signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) return null;
   return (await response.json()) as {
@@ -36,6 +37,8 @@ function authErrorMessage(error: unknown) {
   switch (code) {
     case "auth/invalid-email":
       return "Adresse email invalide.";
+    case "auth/user-not-found":
+    case "auth/wrong-password":
     case "auth/invalid-credential":
       return "Email ou mot de passe incorrect.";
     case "auth/user-disabled":
@@ -50,6 +53,7 @@ function authErrorMessage(error: unknown) {
       return "L'inscription par email/mot de passe n'est pas activée sur Firebase.";
     case "permission-denied":
       return "Droits insuffisants sur la base. Vérifie les règles Firestore.";
+    case "auth/network-request-failed":
     case "unavailable":
       return "Service temporairement indisponible. Réessaie dans un instant.";
     default:
@@ -100,27 +104,26 @@ export default function AuthClient() {
     setLoading(true);
     setMessage("");
     setResetSent(false);
+    const requestedEmail = email.trim().toLowerCase();
     try {
-      const requestedEmail = email.trim().toLowerCase();
-      const preLoginEmailMatch = await lookupSecondaryEmail(requestedEmail);
+      const preLoginEmailMatch = await lookupSecondaryEmail(requestedEmail).catch(() => null);
       if (preLoginEmailMatch?.emailMatch === "secondary") {
         setMessage(secondaryEmailMessage(requestedEmail, preLoginEmailMatch.primaryEmail ?? ""));
         return;
       }
 
-      const cred = await signInWithEmailAndPassword(firebaseAuth, email, password);
-      await redirectByRole(cred.user);
+      await signInWithEmailAndPassword(firebaseAuth, requestedEmail, password);
     } catch (error) {
       try {
-        await addDoc(collection(firebaseDb, "authLoginAttempts"), {
-          email: email.trim().toLowerCase(),
+        void addDoc(collection(firebaseDb, "authLoginAttempts"), {
+          email: requestedEmail,
           success: false,
           code:
             error && typeof error === "object" && "code" in error
               ? String((error as { code?: string }).code ?? "")
               : "",
           createdAt: serverTimestamp(),
-        });
+        }).catch(() => undefined);
       } catch {
         // ignore logging failure
       }
@@ -140,10 +143,16 @@ export default function AuthClient() {
     }
     setLoading(true);
     try {
-      await sendPasswordResetEmail(firebaseAuth, normalizedResetEmail, {
-        url: `${window.location.origin}/auth`,
-        handleCodeInApp: false,
+      const response = await fetch("/api/auth/password-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: normalizedResetEmail }),
       });
+      const result = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!response.ok || !result.ok) {
+        setMessage(result.error || "Impossible d'envoyer l'email pour le moment.");
+        return;
+      }
       setResetEmail(normalizedResetEmail);
       setResetSent(true);
       setMessage(
