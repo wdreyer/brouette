@@ -1010,13 +1010,13 @@ export default function PdfGenerationsEditor() {
 
       // Producers with many products (e.g. Christmas poultry) don't fit on one page width:
       // split their columns into several pages, keeping weight products' two columns together.
-      const pagedMatrices = matrices.flatMap((matrix) => {
+      const chunkColumns = (columns: ProducerMatrixColumn[], limit: number) => {
         const chunks: ProducerMatrixColumn[][] = [];
         let current: ProducerMatrixColumn[] = [];
         let currentWidth = 0;
-        matrix.columns.forEach((column) => {
+        columns.forEach((column) => {
           const width = column.isSoldByWeight ? 2 : 1;
-          if (current.length > 0 && currentWidth + width > maxPhysicalColumnsPerPage) {
+          if (current.length > 0 && currentWidth + width > limit) {
             chunks.push(current);
             current = [];
             currentWidth = 0;
@@ -1025,6 +1025,20 @@ export default function PdfGenerationsEditor() {
           currentWidth += width;
         });
         if (current.length > 0 || chunks.length === 0) chunks.push(current);
+        return chunks;
+      };
+
+      const pagedMatrices = matrices.flatMap((matrix) => {
+        // When several pages are needed anyway, spread the products evenly across them
+        // so every page gets fewer, wider (more readable) columns.
+        const totalPhysical = matrix.columns.reduce((sum, column) => sum + (column.isSoldByWeight ? 2 : 1), 0);
+        const pageCount = Math.max(1, Math.ceil(totalPhysical / maxPhysicalColumnsPerPage));
+        let limit = Math.ceil(totalPhysical / pageCount);
+        let chunks = chunkColumns(matrix.columns, limit);
+        while (chunks.length > pageCount && limit < maxPhysicalColumnsPerPage) {
+          limit += 1;
+          chunks = chunkColumns(matrix.columns, limit);
+        }
         return chunks.map((columns, index) => ({
           ...matrix,
           columns,
@@ -1111,6 +1125,9 @@ export default function PdfGenerationsEditor() {
           formatQuantity(matrix.grandTotal),
         ];
 
+        const headFontSize = 8.5;
+        const headCellPadding = 0.7;
+
         autoTable(pdf, {
           startY: 36,
           head: headRows,
@@ -1132,6 +1149,8 @@ export default function PdfGenerationsEditor() {
             lineColor: [40, 40, 40],
             lineWidth: 0.2,
             halign: "center",
+            fontSize: headFontSize,
+            cellPadding: headCellPadding,
           },
           bodyStyles: {
             lineColor: [40, 40, 40],
@@ -1146,6 +1165,29 @@ export default function PdfGenerationsEditor() {
             [physicalColumnCount + 1, { cellWidth: totalColWidth, halign: "center", fontStyle: "bold" }],
           ]),
           margin: { left: marginLeft, right: marginRight },
+          didParseCell: (hook) => {
+            if (hook.section !== "head") return;
+            // Shrink the header font until its longest word fits on one line,
+            // so line breaks only happen between words, never inside one.
+            const columnWidth = (index: number) =>
+              index === 0
+                ? firstColWidth
+                : index === physicalColumnCount + 1
+                  ? totalColWidth
+                  : perProductColWidth;
+            let cellWidth = 0;
+            for (let offset = 0; offset < (hook.cell.colSpan || 1); offset += 1) {
+              cellWidth += columnWidth(hook.column.index + offset);
+            }
+            const available = cellWidth - 2 * headCellPadding - 0.4;
+            const words = hook.cell.text.join(" ").split(/\s+/).filter(Boolean);
+            if (!words.length || available <= 0) return;
+            hook.doc.setFont("helvetica", "bold");
+            const widestUnit = Math.max(...words.map((word) => hook.doc.getStringUnitWidth(word)));
+            const scaleFactor = hook.doc.internal.scaleFactor;
+            const fittingSize = (available * scaleFactor) / widestUnit;
+            hook.cell.styles.fontSize = Math.max(5, Math.min(headFontSize, Math.floor(fittingSize * 10) / 10));
+          },
           didDrawCell: (hook) => {
             const raw = hook.cell.raw;
             if (
